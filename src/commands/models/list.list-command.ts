@@ -1,14 +1,63 @@
 import type { Api, Model } from "@mariozechner/pi-ai";
 import type { ModelRegistry } from "@mariozechner/pi-coding-agent";
+import { resolveOpenClawAgentDir } from "../../agents/agent-paths.js";
+import {
+  resolveAgentDir,
+  resolveAgentExplicitModelPrimary,
+  resolveAgentModelFallbacksOverride,
+} from "../../agents/agent-scope.js";
 import { resolveForwardCompatModel } from "../../agents/model-forward-compat.js";
 import { parseModelRef } from "../../agents/model-selection.js";
+import type { OpenClawConfig } from "../../config/config.js";
+import { toAgentModelListLike } from "../../config/model-input.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { resolveConfiguredEntries } from "./list.configured.js";
 import { formatErrorWithStack } from "./list.errors.js";
 import { loadModelRegistry, toModelRow } from "./list.registry.js";
 import { printModelTable } from "./list.table.js";
 import type { ModelRow } from "./list.types.js";
-import { DEFAULT_PROVIDER, ensureFlagCompatibility, isLocalBaseUrl, modelKey } from "./shared.js";
+import {
+  DEFAULT_PROVIDER,
+  ensureFlagCompatibility,
+  isLocalBaseUrl,
+  modelKey,
+  resolveKnownAgentId,
+} from "./shared.js";
+
+function withAgentModelConfig(
+  cfg: OpenClawConfig,
+  agentId: string | undefined,
+): { cfg: OpenClawConfig; agentDir: string } {
+  if (!agentId) {
+    return { cfg, agentDir: resolveOpenClawAgentDir() };
+  }
+
+  const primary = resolveAgentExplicitModelPrimary(cfg, agentId);
+  const fallbacks = resolveAgentModelFallbacksOverride(cfg, agentId);
+  const agentDir = resolveAgentDir(cfg, agentId);
+  if (!primary && fallbacks === undefined) {
+    return { cfg, agentDir };
+  }
+
+  const currentModel = toAgentModelListLike(cfg.agents?.defaults?.model) ?? {};
+  return {
+    agentDir,
+    cfg: {
+      ...cfg,
+      agents: {
+        ...cfg.agents,
+        defaults: {
+          ...cfg.agents?.defaults,
+          model: {
+            ...currentModel,
+            ...(primary ? { primary } : {}),
+            ...(fallbacks !== undefined ? { fallbacks } : {}),
+          },
+        },
+      },
+    },
+  };
+}
 
 export async function modelsListCommand(
   opts: {
@@ -17,6 +66,7 @@ export async function modelsListCommand(
     provider?: string;
     json?: boolean;
     plain?: boolean;
+    agent?: string;
   },
   runtime: RuntimeEnv,
 ) {
@@ -24,7 +74,9 @@ export async function modelsListCommand(
   const { loadConfig } = await import("../../config/config.js");
   const { ensureAuthProfileStore } = await import("../../agents/auth-profiles.js");
   const cfg = loadConfig();
-  const authStore = ensureAuthProfileStore();
+  const agentId = resolveKnownAgentId({ cfg, rawAgentId: opts.agent });
+  const agentConfig = withAgentModelConfig(cfg, agentId);
+  const authStore = ensureAuthProfileStore(agentConfig.agentDir);
   const providerFilter = (() => {
     const raw = opts.provider?.trim();
     if (!raw) {
@@ -39,7 +91,7 @@ export async function modelsListCommand(
   let availableKeys: Set<string> | undefined;
   let availabilityErrorMessage: string | undefined;
   try {
-    const loaded = await loadModelRegistry(cfg);
+    const loaded = await loadModelRegistry(agentConfig.cfg, { agentDir: agentConfig.agentDir });
     modelRegistry = loaded.registry;
     models = loaded.models;
     availableKeys = loaded.availableKeys;
@@ -57,7 +109,7 @@ export async function modelsListCommand(
 
   const modelByKey = new Map(models.map((model) => [modelKey(model.provider, model.id), model]));
 
-  const { entries } = resolveConfiguredEntries(cfg);
+  const { entries } = resolveConfiguredEntries(agentConfig.cfg);
   const configuredByKey = new Map(entries.map((entry) => [entry.key, entry]));
 
   const rows: ModelRow[] = [];
@@ -87,7 +139,7 @@ export async function modelsListCommand(
           tags: configured ? Array.from(configured.tags) : [],
           aliases: configured?.aliases ?? [],
           availableKeys,
-          cfg,
+          cfg: agentConfig.cfg,
           authStore,
         }),
       );
@@ -111,7 +163,7 @@ export async function modelsListCommand(
       }
       if (!model) {
         const { resolveModel } = await import("../../agents/pi-embedded-runner/model.js");
-        model = resolveModel(entry.ref.provider, entry.ref.model, undefined, cfg).model;
+        model = resolveModel(entry.ref.provider, entry.ref.model, undefined, agentConfig.cfg).model;
       }
       if (opts.local && model && !isLocalBaseUrl(model.baseUrl)) {
         continue;
@@ -126,7 +178,7 @@ export async function modelsListCommand(
           tags: Array.from(entry.tags),
           aliases: entry.aliases,
           availableKeys,
-          cfg,
+          cfg: agentConfig.cfg,
           authStore,
         }),
       );

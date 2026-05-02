@@ -4,6 +4,7 @@ import { runRegisteredCli } from "../test-utils/command-runner.js";
 
 const githubCopilotLoginCommand = vi.fn();
 const modelsStatusCommand = vi.fn().mockResolvedValue(undefined);
+const modelsListCommand = vi.fn().mockResolvedValue(undefined);
 const noopAsync = vi.fn(async () => undefined);
 
 vi.mock("../commands/models.js", () => ({
@@ -27,7 +28,7 @@ vi.mock("../commands/models.js", () => ({
   modelsImageFallbacksClearCommand: noopAsync,
   modelsImageFallbacksListCommand: noopAsync,
   modelsImageFallbacksRemoveCommand: noopAsync,
-  modelsListCommand: noopAsync,
+  modelsListCommand,
   modelsScanCommand: noopAsync,
   modelsSetCommand: noopAsync,
   modelsSetImageCommand: noopAsync,
@@ -43,6 +44,7 @@ describe("models cli", () => {
 
   beforeEach(() => {
     githubCopilotLoginCommand.mockClear();
+    modelsListCommand.mockClear();
     modelsStatusCommand.mockClear();
   });
 
@@ -87,6 +89,17 @@ describe("models cli", () => {
   ])("passes --agent to models status ($label)", async ({ args }) => {
     await runModelsCommand(args);
     expect(modelsStatusCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "poe" }),
+      expect.any(Object),
+    );
+  });
+
+  it.each([
+    { label: "list flag", args: ["models", "list", "--agent", "poe"] },
+    { label: "parent flag", args: ["models", "--agent", "poe", "list"] },
+  ])("passes --agent to models list ($label)", async ({ args }) => {
+    await runModelsCommand(args);
+    expect(modelsListCommand).toHaveBeenCalledWith(
       expect.objectContaining({ agent: "poe" }),
       expect.any(Object),
     );

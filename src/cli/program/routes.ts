@@ -182,8 +182,12 @@ const routeModelsList: RouteSpec = {
     const local = hasFlag(argv, "--local");
     const json = hasFlag(argv, "--json");
     const plain = hasFlag(argv, "--plain");
+    const agent = getFlagValue(argv, "--agent");
+    if (agent === null) {
+      return false;
+    }
     const { modelsListCommand } = await import("../../commands/models.js");
-    await modelsListCommand({ all, local, provider, json, plain }, defaultRuntime);
+    await modelsListCommand({ all, local, provider, json, plain, agent }, defaultRuntime);
     return true;
   },
 };

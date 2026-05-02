@@ -58,9 +58,15 @@ export function registerModelsCli(program: Command) {
     .option("--provider <name>", "Filter by provider")
     .option("--json", "Output JSON", false)
     .option("--plain", "Plain line output", false)
-    .action(async (opts) => {
+    .option(
+      "--agent <id>",
+      "Agent id to inspect (overrides OPENCLAW_AGENT_DIR/PI_CODING_AGENT_DIR)",
+    )
+    .action(async (opts, command) => {
+      const agent =
+        resolveOptionFromCommand<string>(command, "agent") ?? (opts.agent as string | undefined);
       await runModelsCommand(async () => {
-        await modelsListCommand(opts, defaultRuntime);
+        await modelsListCommand({ ...opts, agent }, defaultRuntime);
       });
     });
 

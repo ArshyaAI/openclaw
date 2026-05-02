@@ -8,6 +8,9 @@ const loadConfig = vi.fn();
 const ensureOpenClawModelsJson = vi.fn().mockResolvedValue(undefined);
 const resolveOpenClawAgentDir = vi.fn().mockReturnValue("/tmp/openclaw-agent");
 const ensureAuthProfileStore = vi.fn().mockReturnValue({ version: 1, profiles: {} });
+const resolveAgentDir = vi.fn((_: unknown, agentId: string) => `/tmp/openclaw-agent-${agentId}`);
+const resolveAgentExplicitModelPrimary = vi.fn().mockReturnValue(undefined);
+const resolveAgentModelFallbacksOverride = vi.fn().mockReturnValue(undefined);
 const listProfilesForProvider = vi.fn().mockReturnValue([]);
 const resolveAuthProfileDisplayLabel = vi.fn(({ profileId }: { profileId: string }) => profileId);
 const resolveAuthStorePathForDisplay = vi
@@ -17,6 +20,9 @@ const resolveProfileUnusableUntilForDisplay = vi.fn().mockReturnValue(null);
 const resolveEnvApiKey = vi.fn().mockReturnValue(undefined);
 const resolveAwsSdkEnvVarName = vi.fn().mockReturnValue(undefined);
 const getCustomProviderApiKey = vi.fn().mockReturnValue(undefined);
+const resolveModel = vi.fn(() => {
+  throw new Error("resolveModel should not be called from models.list tests");
+});
 const modelRegistryState = {
   models: [] as Array<Record<string, unknown>>,
   available: [] as Array<Record<string, unknown>>,
@@ -37,6 +43,14 @@ vi.mock("../agents/models-config.js", () => ({
 
 vi.mock("../agents/agent-paths.js", () => ({
   resolveOpenClawAgentDir,
+}));
+
+vi.mock("../agents/agent-scope.js", () => ({
+  listAgentIds: (cfg: { agents?: { list?: Array<{ id?: string }> } }) =>
+    (cfg.agents?.list ?? []).map((agent) => String(agent.id ?? "")).filter(Boolean),
+  resolveAgentDir,
+  resolveAgentExplicitModelPrimary,
+  resolveAgentModelFallbacksOverride,
 }));
 
 vi.mock("../agents/auth-profiles.js", () => ({
@@ -84,9 +98,7 @@ vi.mock("../agents/pi-model-discovery.js", () => {
 });
 
 vi.mock("../agents/pi-embedded-runner/model.js", () => ({
-  resolveModel: () => {
-    throw new Error("resolveModel should not be called from models.list tests");
-  },
+  resolveModel,
 }));
 
 function makeRuntime() {
@@ -113,6 +125,12 @@ beforeEach(() => {
   process.exitCode = undefined;
   modelRegistryState.getAllError = undefined;
   modelRegistryState.getAvailableError = undefined;
+  resolveAgentExplicitModelPrimary.mockReturnValue(undefined);
+  resolveAgentModelFallbacksOverride.mockReturnValue(undefined);
+  resolveModel.mockReset();
+  resolveModel.mockImplementation(() => {
+    throw new Error("resolveModel should not be called from models.list tests");
+  });
   listProfilesForProvider.mockReturnValue([]);
 });
 
@@ -135,6 +153,14 @@ describe("models list/status", () => {
     name: "GPT-4.1 mini",
     input: ["text"],
     baseUrl: "https://api.openai.com/v1",
+    contextWindow: 128000,
+  };
+  const OPENROUTER_MODEL = {
+    provider: "openrouter",
+    id: "openrouter/auto",
+    name: "OpenRouter Auto",
+    input: ["text"],
+    baseUrl: "https://openrouter.ai/api/v1",
     contextWindow: 128000,
   };
   const GOOGLE_ANTIGRAVITY_TEMPLATE_BASE = {
@@ -231,6 +257,109 @@ describe("models list/status", () => {
 
     const payload = parseJsonLog(runtime);
     expect(payload.models[0]?.key).toBe("zai/glm-4.7");
+  });
+
+  it("models list uses agent-specific default model when --agent is set", async () => {
+    loadConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          model: "openrouter/auto",
+          models: {
+            "openrouter/auto": { alias: "OpenRouter" },
+            "openai/gpt-4.1-mini": {},
+          },
+        },
+        list: [{ id: "treebot" }],
+      },
+    });
+    resolveAgentExplicitModelPrimary.mockReturnValue("openai/gpt-4.1-mini");
+    modelRegistryState.models = [OPENAI_MODEL, OPENROUTER_MODEL];
+    modelRegistryState.available = [OPENAI_MODEL, OPENROUTER_MODEL];
+    const runtime = makeRuntime();
+
+    await modelsListCommand({ agent: "treebot", json: true }, runtime);
+
+    const payload = parseJsonLog(runtime);
+    expect(ensureAuthProfileStore).toHaveBeenCalledWith("/tmp/openclaw-agent-treebot");
+    expect(payload.models[0]?.key).toBe("openai/gpt-4.1-mini");
+    expect(payload.models[0]?.tags).toContain("default");
+  });
+
+  it("models list preserves global default when agent overrides only fallbacks", async () => {
+    loadConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          model: "openrouter/auto",
+          models: {
+            "openrouter/auto": { alias: "OpenRouter" },
+            "openai/gpt-4.1-mini": {},
+          },
+        },
+        list: [{ id: "treebot" }],
+      },
+    });
+    resolveAgentModelFallbacksOverride.mockReturnValue(["openai/gpt-4.1-mini"]);
+    modelRegistryState.models = [OPENAI_MODEL, OPENROUTER_MODEL];
+    modelRegistryState.available = [OPENAI_MODEL, OPENROUTER_MODEL];
+    const runtime = makeRuntime();
+
+    await modelsListCommand({ agent: "treebot", json: true }, runtime);
+
+    const payload = parseJsonLog(runtime);
+    expect(payload.models[0]?.key).toBe("openrouter/openrouter/auto");
+    expect(payload.models[0]?.tags).toContain("default");
+    expect(payload.models[1]?.key).toBe("openai/gpt-4.1-mini");
+    expect(payload.models[1]?.tags).toContain("fallback#1");
+  });
+
+  it("models list resolves missing agent entries with the agent-overlaid config", async () => {
+    loadConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          model: "openrouter/auto",
+          models: {
+            "openai/gpt-4.1-mini": {},
+          },
+        },
+        list: [{ id: "treebot" }],
+      },
+    });
+    resolveAgentExplicitModelPrimary.mockReturnValue("openai/gpt-4.1-mini");
+    modelRegistryState.models = [];
+    modelRegistryState.available = [];
+    resolveModel.mockReturnValue({
+      model: OPENAI_MODEL,
+    });
+    const runtime = makeRuntime();
+
+    await modelsListCommand({ agent: "treebot", json: true }, runtime);
+
+    expect(resolveModel).toHaveBeenCalledWith(
+      "openai",
+      "gpt-4.1-mini",
+      undefined,
+      expect.objectContaining({
+        agents: expect.objectContaining({
+          defaults: expect.objectContaining({
+            model: expect.objectContaining({ primary: "openai/gpt-4.1-mini" }),
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("models list rejects unknown agent ids", async () => {
+    loadConfig.mockReturnValue({
+      agents: {
+        defaults: { model: "openrouter/auto" },
+        list: [{ id: "treebot" }],
+      },
+    });
+    const runtime = makeRuntime();
+
+    await expect(modelsListCommand({ agent: "typo", json: true }, runtime)).rejects.toThrow(
+      'Unknown agent id "typo"',
+    );
   });
 
   it("models list plain outputs canonical zai key", async () => {
