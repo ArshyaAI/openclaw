@@ -1,6 +1,14 @@
 import type { Api, Model } from "@mariozechner/pi-ai";
 import type { ModelRegistry } from "@mariozechner/pi-coding-agent";
+import { resolveOpenClawAgentDir } from "../../agents/agent-paths.js";
+import {
+  resolveAgentDir,
+  resolveAgentExplicitModelPrimary,
+  resolveAgentModelFallbacksOverride,
+} from "../../agents/agent-scope.js";
 import { parseModelRef } from "../../agents/model-selection.js";
+import { toAgentModelListLike } from "../../config/model-input.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { createLazyImportLoader } from "../../shared/lazy-promise.js";
 import { normalizeLowercaseStringOrEmpty } from "../../shared/string-coerce.js";
@@ -10,7 +18,7 @@ import { formatErrorWithStack } from "./list.errors.js";
 import { printModelTable } from "./list.table.js";
 import type { ModelRow } from "./list.types.js";
 import { loadModelsConfigWithSource } from "./load-config.js";
-import { DEFAULT_PROVIDER, ensureFlagCompatibility } from "./shared.js";
+import { DEFAULT_PROVIDER, ensureFlagCompatibility, resolveKnownAgentId } from "./shared.js";
 
 const DISPLAY_MODEL_PARSE_OPTIONS = { allowPluginNormalization: false } as const;
 
@@ -40,6 +48,41 @@ function loadSourcePlanModule(): Promise<SourcePlanModule> {
   return sourcePlanModuleLoader.load();
 }
 
+function withAgentModelConfig(
+  cfg: OpenClawConfig,
+  agentId: string | undefined,
+): { cfg: OpenClawConfig; agentDir: string } {
+  if (!agentId) {
+    return { cfg, agentDir: resolveOpenClawAgentDir() };
+  }
+
+  const primary = resolveAgentExplicitModelPrimary(cfg, agentId);
+  const fallbacks = resolveAgentModelFallbacksOverride(cfg, agentId);
+  const agentDir = resolveAgentDir(cfg, agentId);
+  if (!primary && fallbacks === undefined) {
+    return { cfg, agentDir };
+  }
+
+  const currentModel = toAgentModelListLike(cfg.agents?.defaults?.model) ?? {};
+  return {
+    agentDir,
+    cfg: {
+      ...cfg,
+      agents: {
+        ...cfg.agents,
+        defaults: {
+          ...cfg.agents?.defaults,
+          model: {
+            ...currentModel,
+            ...(primary ? { primary } : {}),
+            ...(fallbacks !== undefined ? { fallbacks } : {}),
+          },
+        },
+      },
+    },
+  };
+}
+
 export async function modelsListCommand(
   opts: {
     all?: boolean;
@@ -47,6 +90,7 @@ export async function modelsListCommand(
     provider?: string;
     json?: boolean;
     plain?: boolean;
+    agent?: string;
   },
   runtime: RuntimeEnv,
 ) {
@@ -71,23 +115,25 @@ export async function modelsListCommand(
   }
   const [
     { loadAuthProfileStoreWithoutExternalProfiles },
-    { resolveOpenClawAgentDir },
     { resolveAgentWorkspaceDir, resolveDefaultAgentId },
     { resolveDefaultAgentWorkspaceDir },
   ] = await Promise.all([
     import("../../agents/auth-profiles/store.js"),
-    import("../../agents/agent-paths.js"),
     import("../../agents/agent-scope.js"),
     import("../../agents/workspace.js"),
   ]);
-  const { resolvedConfig: cfg } = await loadModelsConfigWithSource({
+  const { resolvedConfig } = await loadModelsConfigWithSource({
     commandName: "models list",
     runtime,
   });
-  const authStore = loadAuthProfileStoreWithoutExternalProfiles();
-  const agentDir = resolveOpenClawAgentDir();
+  const agentId = resolveKnownAgentId({ cfg: resolvedConfig, rawAgentId: opts.agent });
+  const agentConfig = withAgentModelConfig(resolvedConfig, agentId);
+  const cfg = agentConfig.cfg;
+  const agentDir = agentConfig.agentDir;
+  const authStore = loadAuthProfileStoreWithoutExternalProfiles(agentDir);
+  const workspaceAgentId = agentId ?? resolveDefaultAgentId(cfg);
   const workspaceDir =
-    resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg)) ?? resolveDefaultAgentWorkspaceDir();
+    resolveAgentWorkspaceDir(cfg, workspaceAgentId) ?? resolveDefaultAgentWorkspaceDir();
   const authIndex = createModelListAuthIndex({ cfg, authStore, workspaceDir });
 
   let modelRegistry: ModelRegistry | undefined;
@@ -118,6 +164,7 @@ export async function modelsListCommand(
       normalizeModels: opts?.normalizeModels ?? Boolean(providerFilter),
       loadAvailability: opts?.loadAvailability,
       workspaceDir,
+      agentDir,
     });
     modelRegistry = loaded.registry;
     registryModels = loaded.models;
@@ -133,6 +180,7 @@ export async function modelsListCommand(
       const loaded = loadConfiguredListModelRegistry(cfg, entries, {
         providerFilter,
         workspaceDir,
+        agentDir,
       });
       modelRegistry = loaded.registry;
       discoveredKeys = loaded.discoveredKeys;

@@ -348,6 +348,33 @@ describe("program routes", () => {
     await expectRunFalse(["models", "list"], ["node", "openclaw", "models", "list", "--provider"]);
   });
 
+  it("forwards models list route args including --agent", async () => {
+    const route = expectRoute(["models", "list"]);
+    await expect(
+      route?.run([
+        "node",
+        "openclaw",
+        "models",
+        "list",
+        "--provider",
+        "openai",
+        "--agent",
+        "treebot",
+        "--all",
+        "--json",
+      ]),
+    ).resolves.toBe(true);
+    expect(modelsListCommandMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "openai",
+        agent: "treebot",
+        all: true,
+        json: true,
+      }),
+      expect.any(Object),
+    );
+  });
+
   it("returns false for models status route when probe flags are missing values", async () => {
     await expectRunFalse(
       ["models", "status"],

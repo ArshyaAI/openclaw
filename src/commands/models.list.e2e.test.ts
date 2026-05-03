@@ -216,6 +216,7 @@ beforeEach(() => {
     writeOptions: {},
   });
   setRuntimeConfigSnapshot.mockClear();
+  ensureAuthProfileStore.mockClear();
 });
 
 afterEach(() => {
@@ -387,6 +388,37 @@ describe("models list/status", () => {
 
     const payload = parseJsonLog(runtime);
     expect(payload.models[0]?.key).toBe("zai/glm-4.7");
+  });
+
+  it("models list uses the selected agent model and auth store", async () => {
+    modelRegistryState.models = [OPENAI_MODEL, MOONSHOT_MODEL];
+    modelRegistryState.available = [OPENAI_MODEL, MOONSHOT_MODEL];
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          model: { primary: "openai/gpt-4.1-mini" },
+          models: {
+            "openai/gpt-4.1-mini": {},
+            "moonshot/kimi-k2.6": {},
+          },
+        },
+        list: [
+          {
+            id: "treebot",
+            agentDir: "/tmp/openclaw-treebot-agent",
+            workspace: "/tmp/openclaw-treebot-workspace",
+            model: { primary: "moonshot/kimi-k2.6", fallbacks: [] },
+          },
+        ],
+      },
+    });
+    const runtime = makeRuntime();
+
+    await modelsListCommand({ json: true, agent: "treebot" }, runtime);
+
+    const payload = parseJsonLog(runtime);
+    expect(payload.models[0]?.key).toBe("moonshot/kimi-k2.6");
+    expect(ensureAuthProfileStore).toHaveBeenCalledWith("/tmp/openclaw-treebot-agent");
   });
 
   it("models list plain outputs canonical zai key", async () => {

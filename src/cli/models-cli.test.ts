@@ -4,6 +4,7 @@ import { runRegisteredCli } from "../test-utils/command-runner.js";
 import { registerModelsCli } from "./models-cli.js";
 
 const mocks = vi.hoisted(() => ({
+  modelsListCommand: vi.fn().mockResolvedValue(undefined),
   modelsStatusCommand: vi.fn().mockResolvedValue(undefined),
   modelsSetCommand: vi.fn().mockResolvedValue(undefined),
   modelsSetImageCommand: vi.fn().mockResolvedValue(undefined),
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const {
+  modelsListCommand,
   modelsAuthAddCommand,
   modelsAuthLoginCommand,
   modelsAuthPasteTokenCommand,
@@ -25,7 +27,7 @@ const {
 } = mocks;
 
 vi.mock("../commands/models/list.list-command.js", () => ({
-  modelsListCommand: mocks.noopAsync,
+  modelsListCommand: mocks.modelsListCommand,
 }));
 vi.mock("../commands/models/list.status-command.js", () => ({
   modelsStatusCommand: mocks.modelsStatusCommand,
@@ -74,6 +76,7 @@ describe("models cli", () => {
     modelsAuthLoginCommand.mockClear();
     modelsAuthPasteTokenCommand.mockClear();
     modelsAuthSetupTokenCommand.mockClear();
+    modelsListCommand.mockClear();
     modelsSetCommand.mockClear();
     modelsSetImageCommand.mockClear();
     modelsStatusCommand.mockClear();
@@ -116,6 +119,17 @@ describe("models cli", () => {
         yes: true,
         agent: "poe",
       }),
+      expect.any(Object),
+    );
+  });
+
+  it.each([
+    { label: "list flag", args: ["models", "list", "--agent", "poe"] },
+    { label: "parent flag", args: ["models", "--agent", "poe", "list"] },
+  ])("passes --agent to models list ($label)", async ({ args }) => {
+    await runModelsCommand(args);
+    expect(modelsListCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "poe" }),
       expect.any(Object),
     );
   });

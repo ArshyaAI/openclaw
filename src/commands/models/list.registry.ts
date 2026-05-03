@@ -92,10 +92,11 @@ export async function loadModelRegistry(
     normalizeModels?: boolean;
     loadAvailability?: boolean;
     workspaceDir?: string;
+    agentDir?: string;
   },
 ) {
   const runtimeSuppression = opts?.normalizeModels !== false;
-  const agentDir = resolveOpenClawAgentDir();
+  const agentDir = opts?.agentDir ?? resolveOpenClawAgentDir();
   const authStorage = discoverAuthStorage(agentDir, {
     readOnly: true,
     skipCredentials: opts?.loadAvailability === false,

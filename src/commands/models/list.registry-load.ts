@@ -15,6 +15,7 @@ export async function loadListModelRegistry(
     normalizeModels?: boolean;
     loadAvailability?: boolean;
     workspaceDir?: string;
+    agentDir?: string;
   },
 ) {
   const loaded = await loadModelRegistry(cfg, opts);
@@ -49,9 +50,9 @@ function findConfiguredRegistryModel(params: {
 export function loadConfiguredListModelRegistry(
   cfg: OpenClawConfig,
   entries: ConfiguredEntry[],
-  opts?: { providerFilter?: string; workspaceDir?: string },
+  opts?: { providerFilter?: string; workspaceDir?: string; agentDir?: string },
 ) {
-  const agentDir = resolveOpenClawAgentDir();
+  const agentDir = opts?.agentDir ?? resolveOpenClawAgentDir();
   const authStorage = discoverAuthStorage(agentDir, {
     readOnly: true,
     config: cfg,

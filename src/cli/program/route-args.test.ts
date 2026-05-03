@@ -162,14 +162,18 @@ describe("route-args", () => {
         "--local",
         "--json",
         "--plain",
+        "--agent",
+        "treebot",
       ]),
     ).toEqual({
       provider: "openai",
+      agent: "treebot",
       all: true,
       local: true,
       json: true,
       plain: true,
     });
+    expect(parseModelsListRouteArgs(["node", "openclaw", "models", "list", "--agent"])).toBeNull();
     expect(
       parseModelsStatusRouteArgs([
         "node",
